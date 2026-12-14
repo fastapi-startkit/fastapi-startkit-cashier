@@ -1,0 +1,29 @@
+# FastAPI Startkit Cashier
+
+<p align="center">
+  <a href="https://github.com/tmgbedu/fastapi-startkit-cashier/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/tmgbedu/fastapi-startkit-cashier/test.yml?branch=main&label=tests" alt="Tests"></a>
+  <a href="https://pypi.org/project/fastapi-startkit-cashier/"><img src="https://img.shields.io/pypi/v/fastapi-startkit-cashier" alt="Latest Version"></a>
+  <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/pypi/l/fastapi-startkit-cashier" alt="License"></a>
+</p>
+
+FastAPI Startkit Cashier provides an expressive, fluent interface to Stripe's subscription billing services for [FastAPI Startkit](https://github.com/fastapi-startkit) applications. It handles customers, payment methods, subscriptions, trials, quantity updates, plan swaps, grace periods, cancellations, and Stripe webhooks.
+
+## Official Documentation
+
+Documentation for FastAPI Startkit Cashier can be found on the [FastAPI Startkit website](https://fastapi-startkit.github.io/).
+
+## Contributing
+
+Thank you for considering contributing to FastAPI Startkit Cashier! The contribution guide can be found in the [FastAPI Startkit documentation](https://fastapi-startkit.github.io/).
+
+## Code of Conduct
+
+In order to ensure that the FastAPI Startkit community is welcoming to all, please review and abide by the code of conduct in the [FastAPI Startkit documentation](https://fastapi-startkit.github.io/).
+
+## Security Vulnerabilities
+
+If you discover a security vulnerability within FastAPI Startkit Cashier, please report it privately to the maintainers rather than opening a public issue. Details can be found in the [FastAPI Startkit documentation](https://fastapi-startkit.github.io/).
+
+## License
+
+FastAPI Startkit Cashier is open-sourced software licensed under the [MIT license](LICENSE.md).
