@@ -1,8 +1,9 @@
+from datetime import datetime
 from typing import Any
 
 from fastapi_startkit.masoniteorm.models import Model
 
-from .._internal import cashier_manager, persist_attributes, stripe_get
+from .._internal import cashier_manager, persist_attributes, stripe_get, to_timestamp, utc_now
 from ..exceptions import SubscriptionUpdateFailure
 
 
@@ -89,6 +90,38 @@ class SubscriptionItem(Model):
     async def swap_and_invoice(self, price: str, options: dict[str, Any] | None = None) -> "SubscriptionItem":
         self.always_invoice()
         return await self.swap(price, options)
+
+    async def report_usage(
+        self,
+        quantity: int = 1,
+        timestamp: datetime | int | None = None,
+        action: str = "increment",
+    ) -> Any:
+        ts = to_timestamp(timestamp) if timestamp is not None else int(utc_now().timestamp())
+        meter_event_name = getattr(self, "meter_event_name", None)
+        if meter_event_name:
+            sub = await self.subscription()
+            owner = await sub.owner() if sub is not None else None
+            if owner is not None:
+                return await owner.report_meter_event(
+                    meter_event_name,
+                    payload={"value": str(quantity)},
+                    timestamp=ts,
+                )
+        client = cashier_manager().stripe()
+        params: dict[str, Any] = {
+            "quantity": quantity,
+            "timestamp": ts,
+            "action": action,
+        }
+        usage_records = getattr(client.v1.subscription_items, "usage_records", None)
+        if usage_records is not None:
+            return await usage_records.create_async(self.stripe_id, params=params)
+        return await client.v1.subscription_items._request_async(
+            "post",
+            f"/v1/subscription_items/{self.stripe_id}/usage_records",
+            params=params,
+        )
 
 
 __all__ = ["SubscriptionItem"]

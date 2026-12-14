@@ -1,7 +1,11 @@
 from typing import TYPE_CHECKING, Any
 
+import stripe
+from fastapi.responses import RedirectResponse
+
 from .._internal import cashier_manager, persist_attributes, stripe_get
 from ..exceptions import CustomerAlreadyCreated, InvalidCustomer
+from ..wrappers.customer_balance_transaction import CustomerBalanceTransaction
 
 
 class ManagesCustomer:
@@ -105,6 +109,116 @@ class ManagesCustomer:
             },
         )
         return deleted
+
+    async def billing_portal_url(
+        self,
+        return_url: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> str:
+        self.assert_customer_exists()
+        params: dict[str, Any] = {"customer": self.stripe_id}
+        if return_url is not None:
+            params["return_url"] = return_url
+        if options:
+            params.update(options)
+        client = cashier_manager().stripe()
+        session = await client.v1.billing_portal.sessions.create_async(params=params)
+        return str(stripe_get(session, "url", ""))
+
+    async def redirect_to_billing_portal(
+        self,
+        return_url: str | None = None,
+        options: dict[str, Any] | None = None,
+        status_code: int = 303,
+    ) -> RedirectResponse:
+        url = await self.billing_portal_url(return_url=return_url, options=options)
+        return RedirectResponse(url=url, status_code=status_code)
+
+    async def tax_ids(self, options: dict[str, Any] | None = None) -> list[Any]:
+        if not self.has_stripe_id():
+            return []
+        client = cashier_manager().stripe()
+        response = await client.v1.customers.tax_ids.list_async(self.stripe_id, params=options or None)
+        return list(stripe_get(response, "data", []) or [])
+
+    async def find_tax_id(self, tax_id: str) -> Any | None:
+        if not self.has_stripe_id():
+            return None
+        client = cashier_manager().stripe()
+        try:
+            return await client.v1.customers.tax_ids.retrieve_async(self.stripe_id, tax_id)
+        except (stripe.InvalidRequestError, KeyError):
+            return None
+
+    async def create_tax_id(self, type: str, value: str) -> Any:
+        self.assert_customer_exists()
+        client = cashier_manager().stripe()
+        return await client.v1.customers.tax_ids.create_async(
+            self.stripe_id,
+            params={"type": type, "value": value},
+        )
+
+    async def delete_tax_id(self, tax_id: str) -> Any:
+        self.assert_customer_exists()
+        client = cashier_manager().stripe()
+        return await client.v1.customers.tax_ids.delete_async(self.stripe_id, tax_id)
+
+    async def raw_balance(self) -> int:
+        if not self.has_stripe_id():
+            return 0
+        customer = await self.as_stripe_customer()
+        return int(stripe_get(customer, "balance", 0))
+
+    async def balance(self) -> str:
+        return cashier_manager().format_amount(await self.raw_balance())
+
+    async def apply_balance(
+        self,
+        amount: int,
+        description: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> CustomerBalanceTransaction:
+        self.assert_customer_exists()
+        params: dict[str, Any] = {
+            "amount": amount,
+            "currency": cashier_manager().config.currency,
+        }
+        if description is not None:
+            params["description"] = description
+        if options:
+            params.update(options)
+        client = cashier_manager().stripe()
+        transaction = await client.v1.customers.balance_transactions.create_async(self.stripe_id, params=params)
+        return CustomerBalanceTransaction(self, transaction)
+
+    async def credit_balance(
+        self,
+        amount: int,
+        description: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> CustomerBalanceTransaction:
+        return await self.apply_balance(-abs(amount), description=description, options=options)
+
+    async def debit_balance(
+        self,
+        amount: int,
+        description: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> CustomerBalanceTransaction:
+        return await self.apply_balance(abs(amount), description=description, options=options)
+
+    async def balance_transactions(
+        self,
+        limit: int = 10,
+        options: dict[str, Any] | None = None,
+    ) -> list[CustomerBalanceTransaction]:
+        if not self.has_stripe_id():
+            return []
+        params: dict[str, Any] = {"limit": limit, **(options or {})}
+        client = cashier_manager().stripe()
+        response = await client.v1.customers.balance_transactions.list_async(self.stripe_id, params=params)
+        raw_items = stripe_get(response, "data", []) or []
+        return [CustomerBalanceTransaction(self, item) for item in raw_items]
 
 
 __all__ = ["ManagesCustomer"]

@@ -3,12 +3,14 @@ from typing import Any
 from fastapi.responses import JSONResponse
 from fastapi_startkit.support import Provider
 
-from .commands import CashierInstallCommand
+from .commands import CashierInstallCommand, CashierWebhookCommand
 from .config import CashierConfig, CashierSettings
 from .exceptions import (
     CustomerAlreadyCreated,
     IncompletePayment,
+    InvalidCoupon,
     InvalidCustomer,
+    InvalidInvoice,
     InvalidPaymentMethod,
     PaymentActionRequired,
     PaymentFailure,
@@ -68,7 +70,7 @@ class CashierProvider(Provider):
         self.app.bind(CashierManager, self.cashier)
 
     def boot(self) -> None:
-        self.commands([CashierInstallCommand])
+        self.commands([CashierInstallCommand, CashierWebhookCommand])
         self._register_exception_handlers()
         if not self.cashier_settings.register_routes:
             return
@@ -83,7 +85,9 @@ class CashierProvider(Provider):
             [
                 CustomerAlreadyCreated,
                 IncompletePayment,
+                InvalidCoupon,
                 InvalidCustomer,
+                InvalidInvoice,
                 InvalidPaymentMethod,
                 SubscriptionUpdateFailure,
             ]
@@ -91,7 +95,9 @@ class CashierProvider(Provider):
         manager.register_render(IncompletePayment, _render_incomplete_payment)
         manager.register_render(PaymentActionRequired, _render_incomplete_payment)
         manager.register_render(PaymentFailure, _render_incomplete_payment)
+        manager.register_render(InvalidCoupon, _render_bad_request)
         manager.register_render(InvalidCustomer, _render_bad_request)
+        manager.register_render(InvalidInvoice, _render_bad_request)
         manager.register_render(InvalidPaymentMethod, _render_bad_request)
         manager.register_render(CustomerAlreadyCreated, _render_conflict)
         manager.register_render(SubscriptionUpdateFailure, _render_unprocessable)

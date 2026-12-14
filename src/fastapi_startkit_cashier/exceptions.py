@@ -73,11 +73,43 @@ class InvalidPaymentMethod(CashierException):
         )
 
 
+class InvalidCoupon(CashierException):
+    @classmethod
+    def not_found(cls, coupon_id: str) -> "InvalidCoupon":
+        return cls(f'The coupon "{coupon_id}" could not be found or is invalid.')
+
+    @classmethod
+    def invalid_code(cls, code: str) -> "InvalidCoupon":
+        return cls(f'The promotion code "{code}" is invalid.')
+
+    @classmethod
+    def inactive(cls, code: str) -> "InvalidCoupon":
+        return cls(f'The promotion code "{code}" is no longer active.')
+
+
+class InvalidInvoice(CashierException):
+    @classmethod
+    def invalid_owner(cls, invoice: Any, owner: Any) -> "InvalidInvoice":
+        invoice_id = getattr(invoice, "id", invoice)
+        return cls(f'The invoice "{invoice_id}" does not belong to customer "{owner.stripe_id}".')
+
+    @classmethod
+    def not_found(cls, invoice_id: str) -> "InvalidInvoice":
+        return cls(f'The invoice "{invoice_id}" could not be found.')
+
+    @classmethod
+    def missing_pdf(cls, invoice: Any) -> "InvalidInvoice":
+        invoice_id = getattr(invoice, "id", invoice)
+        return cls(f'The invoice "{invoice_id}" does not have a downloadable PDF URL.')
+
+
 __all__ = [
     "CashierException",
     "CustomerAlreadyCreated",
     "IncompletePayment",
+    "InvalidCoupon",
     "InvalidCustomer",
+    "InvalidInvoice",
     "InvalidPaymentMethod",
     "PaymentActionRequired",
     "PaymentFailure",

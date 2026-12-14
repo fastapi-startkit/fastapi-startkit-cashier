@@ -4,6 +4,7 @@ from typing import Any
 import stripe
 
 from .config.protocol import CashierSettings
+from .invoices.renderer import InvoiceRenderer, StripeInvoiceRenderer
 
 CURRENCY_SYMBOLS: dict[str, str] = {
     "usd": "$",
@@ -55,6 +56,8 @@ class CashierManager:
         self._customer_model: type[Any] | None = None
         self._subscription_model: type[Any] | None = None
         self._subscription_item_model: type[Any] | None = None
+        self._invoice_renderer: InvoiceRenderer | None = None
+        self._calculate_taxes: bool | None = None
 
     def stripe(self) -> Any:
         if self._stripe_client is None:
@@ -101,6 +104,22 @@ class CashierManager:
 
     def foreign_key(self) -> str:
         return self.config.foreign_key
+
+    def use_invoice_renderer(self, renderer: InvoiceRenderer | type[InvoiceRenderer]) -> None:
+        self._invoice_renderer = renderer() if isinstance(renderer, type) else renderer
+
+    def invoice_renderer(self) -> InvoiceRenderer:
+        if self._invoice_renderer is not None:
+            return self._invoice_renderer
+        return StripeInvoiceRenderer()
+
+    def calculate_taxes(self, enabled: bool = True) -> None:
+        self._calculate_taxes = enabled
+
+    def should_calculate_taxes(self) -> bool:
+        if self._calculate_taxes is not None:
+            return self._calculate_taxes
+        return self.config.calculate_taxes
 
     async def find_billable(self, stripe_id: str | None) -> Any | None:
         if not stripe_id:
