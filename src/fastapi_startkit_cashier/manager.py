@@ -3,7 +3,7 @@ from typing import Any
 
 import stripe
 
-from .config.protocol import CashierConfigProtocol
+from .config.protocol import CashierSettings
 
 CURRENCY_SYMBOLS: dict[str, str] = {
     "usd": "$",
@@ -49,7 +49,7 @@ def _resolve_model(model: Any) -> type[Any]:
 
 
 class CashierManager:
-    def __init__(self, config: CashierConfigProtocol) -> None:
+    def __init__(self, config: CashierSettings) -> None:
         self.config = config
         self._stripe_client: Any = None
         self._customer_model: type[Any] | None = None

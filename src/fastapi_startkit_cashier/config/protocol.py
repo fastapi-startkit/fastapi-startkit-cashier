@@ -2,7 +2,7 @@ from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
-class DatabaseTablesConfigProtocol(Protocol):
+class DatabaseTablesSettings(Protocol):
     @property
     def customers(self) -> str: ...
 
@@ -14,7 +14,7 @@ class DatabaseTablesConfigProtocol(Protocol):
 
 
 @runtime_checkable
-class WebhookConfigProtocol(Protocol):
+class WebhookSettings(Protocol):
     @property
     def secret(self) -> str | None: ...
 
@@ -23,7 +23,7 @@ class WebhookConfigProtocol(Protocol):
 
 
 @runtime_checkable
-class CashierConfigProtocol(Protocol):
+class CashierSettings(Protocol):
     @property
     def key(self) -> str | None: ...
 
@@ -52,17 +52,24 @@ class CashierConfigProtocol(Protocol):
     def register_routes(self) -> bool: ...
 
     @property
-    def webhook(self) -> WebhookConfigProtocol: ...
+    def webhook(self) -> WebhookSettings: ...
 
     @property
-    def tables(self) -> DatabaseTablesConfigProtocol: ...
+    def tables(self) -> DatabaseTablesSettings: ...
 
     @property
     def connection(self) -> str | None: ...
 
 
+DatabaseTablesConfigProtocol = DatabaseTablesSettings
+WebhookConfigProtocol = WebhookSettings
+CashierConfigProtocol = CashierSettings
+
 __all__ = [
     "CashierConfigProtocol",
+    "CashierSettings",
     "DatabaseTablesConfigProtocol",
+    "DatabaseTablesSettings",
     "WebhookConfigProtocol",
+    "WebhookSettings",
 ]

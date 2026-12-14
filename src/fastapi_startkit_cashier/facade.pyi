@@ -1,9 +1,9 @@
 from typing import Any
 
-from .config.protocol import CashierConfigProtocol
+from .config.protocol import CashierSettings
 
 class Cashier:
-    config: CashierConfigProtocol
+    config: CashierSettings
 
     @staticmethod
     def stripe() -> Any: ...

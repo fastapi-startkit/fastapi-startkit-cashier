@@ -4,10 +4,13 @@ from .concerns import Billable, ManagesCustomer, ManagesPaymentMethods, ManagesS
 from .config import (
     CashierConfig,
     CashierConfigProtocol,
+    CashierSettings,
     DatabaseTablesConfig,
     DatabaseTablesConfigProtocol,
+    DatabaseTablesSettings,
     WebhookConfig,
     WebhookConfigProtocol,
+    WebhookSettings,
 )
 from .exceptions import (
     CashierException,
@@ -28,7 +31,7 @@ from .webhooks import (
     WebhookHandled,
     WebhookReceived,
     build_webhook_router,
-    make_signature_verifier,
+    verify_webhook_signature,
 )
 from .wrappers import Payment, PaymentMethod
 
@@ -41,9 +44,11 @@ __all__ = [
     "CashierInstallCommand",
     "CashierManager",
     "CashierProvider",
+    "CashierSettings",
     "CustomerAlreadyCreated",
     "DatabaseTablesConfig",
     "DatabaseTablesConfigProtocol",
+    "DatabaseTablesSettings",
     "IncompletePayment",
     "InvalidCustomer",
     "InvalidPaymentMethod",
@@ -63,6 +68,7 @@ __all__ = [
     "WebhookController",
     "WebhookHandled",
     "WebhookReceived",
+    "WebhookSettings",
     "build_webhook_router",
-    "make_signature_verifier",
+    "verify_webhook_signature",
 ]
