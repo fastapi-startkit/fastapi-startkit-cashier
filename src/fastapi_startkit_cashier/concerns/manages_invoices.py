@@ -22,7 +22,7 @@ class ManagesInvoices:
             "customer": self.stripe_id,
             "pending_invoice_items_behavior": "include",
         }
-        if cashier_manager().config.calculate_taxes and "automatic_tax" not in (options or {}):
+        if cashier_manager().should_calculate_taxes() and "automatic_tax" not in (options or {}):
             params["automatic_tax"] = {"enabled": True}
         if options:
             params.update(options)

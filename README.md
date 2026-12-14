@@ -10,11 +10,11 @@
 
 # FastAPI Startkit Cashier
 
-FastAPI Startkit Cashier provides an expressive, fluent interface to Stripe's subscription billing services for [FastAPI Startkit](https://github.com/fastapi-startkit) applications. It handles customers, payment methods, subscriptions, trials, quantity updates, plan swaps, grace periods, cancellations, and Stripe webhooks.
+FastAPI Startkit Cashier provides an expressive, fluent interface to Stripe's subscription billing services for [FastAPI Startkit](https://github.com/fastapi-startkit) applications. It handles customers, payment methods, subscriptions, single charges, Stripe Checkout, invoices, billing portal, coupons and promotion codes, taxes, metered billing, and Stripe webhooks.
 
 ## Official Documentation
 
-Documentation for FastAPI Startkit Cashier can be found on the [FastAPI Startkit website](https://fastapi-startkit.github.io/).
+Comprehensive usage documentation is available in [docs/billing.md](docs/billing.md) and on the [FastAPI Startkit website](https://fastapi-startkit.github.io/). A minimal runnable example application is included under [examples/demo/](examples/demo/).
 
 ## Contributing
 

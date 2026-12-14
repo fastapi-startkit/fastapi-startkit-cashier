@@ -73,6 +73,20 @@ class InvalidPaymentMethod(CashierException):
         )
 
 
+class InvalidCoupon(CashierException):
+    @classmethod
+    def not_found(cls, coupon_id: str) -> "InvalidCoupon":
+        return cls(f'The coupon "{coupon_id}" could not be found or is invalid.')
+
+    @classmethod
+    def invalid_code(cls, code: str) -> "InvalidCoupon":
+        return cls(f'The promotion code "{code}" is invalid.')
+
+    @classmethod
+    def inactive(cls, code: str) -> "InvalidCoupon":
+        return cls(f'The promotion code "{code}" is no longer active.')
+
+
 class InvalidInvoice(CashierException):
     @classmethod
     def invalid_owner(cls, invoice: Any, owner: Any) -> "InvalidInvoice":
@@ -93,6 +107,7 @@ __all__ = [
     "CashierException",
     "CustomerAlreadyCreated",
     "IncompletePayment",
+    "InvalidCoupon",
     "InvalidCustomer",
     "InvalidInvoice",
     "InvalidPaymentMethod",

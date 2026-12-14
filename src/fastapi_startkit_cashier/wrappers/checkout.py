@@ -23,6 +23,13 @@ def normalize_checkout_items(
 
 
 class GuestCheckout:
+    def __init__(self) -> None:
+        self._collect_tax_ids: bool = False
+
+    def collect_tax_ids(self) -> "GuestCheckout":
+        self._collect_tax_ids = True
+        return self
+
     async def checkout(
         self,
         items: str | Sequence[str | dict[str, Any]] | dict[str, int],
@@ -32,6 +39,8 @@ class GuestCheckout:
             "mode": "payment",
             "line_items": normalize_checkout_items(items),
         }
+        if self._collect_tax_ids and "tax_id_collection" not in (session_options or {}):
+            data["tax_id_collection"] = {"enabled": True}
         if session_options:
             data.update(session_options)
         return await Checkout.create(None, data)
@@ -71,12 +80,17 @@ class Checkout:
         owner: Any,
         session_options: dict[str, Any] | None = None,
         customer_options: dict[str, Any] | None = None,
+        collect_tax_ids: bool = False,
     ) -> "Checkout":
         data: dict[str, Any] = dict(session_options or {})
         if owner is not None and "customer" not in data:
             customer = await owner.create_or_get_stripe_customer(customer_options)
             data["customer"] = stripe_get(customer, "id")
-        if cashier_manager().config.calculate_taxes and "automatic_tax" not in data:
+        if collect_tax_ids and "tax_id_collection" not in data:
+            data["tax_id_collection"] = {"enabled": True}
+            if data.get("customer") and "customer_update" not in data:
+                data["customer_update"] = {"name": "auto", "address": "auto"}
+        if cashier_manager().should_calculate_taxes() and "automatic_tax" not in data:
             data["automatic_tax"] = {"enabled": True}
         client = cashier_manager().stripe()
         session = await client.v1.checkout.sessions.create_async(params=data)

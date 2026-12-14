@@ -16,6 +16,10 @@ class SubscriptionBuilder:
         self._billing_cycle_anchor: int | None = None
         self._metadata: dict[str, Any] = {}
         self._proration_behavior: str = "create_prorations"
+        self._coupon: str | None = None
+        self._promotion_code: str | None = None
+        self._allow_promotion_codes: bool = False
+        self._collect_tax_ids: bool = False
         if prices is not None:
             price_list = [prices] if isinstance(prices, (str, dict)) else list(prices)
             for price in price_list:
@@ -31,6 +35,9 @@ class SubscriptionBuilder:
                 options["quantity"] = quantity
             self.items[price] = options
         return self
+
+    def metered_price(self, price: str) -> "SubscriptionBuilder":
+        return self.price(price, quantity=None)
 
     def quantity(self, quantity: int, price: str | None = None) -> "SubscriptionBuilder":
         if price is None:
@@ -72,6 +79,22 @@ class SubscriptionBuilder:
 
     def proration_behavior(self, behavior: str) -> "SubscriptionBuilder":
         self._proration_behavior = behavior
+        return self
+
+    def with_coupon(self, coupon: str | None) -> "SubscriptionBuilder":
+        self._coupon = coupon
+        return self
+
+    def with_promotion_code(self, promotion_code: str | None) -> "SubscriptionBuilder":
+        self._promotion_code = promotion_code
+        return self
+
+    def allow_promotion_codes(self, allow: bool = True) -> "SubscriptionBuilder":
+        self._allow_promotion_codes = allow
+        return self
+
+    def collect_tax_ids(self) -> "SubscriptionBuilder":
+        self._collect_tax_ids = True
         return self
 
     async def add(
@@ -128,13 +151,51 @@ class SubscriptionBuilder:
                 merged_metadata.update(extra_sub_data["metadata"])
             subscription_data.update(extra_sub_data)
             subscription_data["metadata"] = merged_metadata
+        line_items = self._build_items_with_tax_rates(include_default_tax_rates=True)
         data: dict[str, Any] = {
             "mode": "subscription",
-            "line_items": list(self.items.values()),
+            "line_items": line_items,
             "subscription_data": subscription_data,
             **options,
         }
-        return await Checkout.create(self.owner, data, customer_options)
+        discounts = self._build_discounts()
+        if discounts and "discounts" not in data:
+            data["discounts"] = discounts
+        if self._allow_promotion_codes and "allow_promotion_codes" not in data and "discounts" not in data:
+            data["allow_promotion_codes"] = True
+        return await Checkout.create(
+            self.owner,
+            data,
+            customer_options,
+            collect_tax_ids=self._collect_tax_ids,
+        )
+
+    def _build_discounts(self) -> list[dict[str, str]]:
+        discounts: list[dict[str, str]] = []
+        if self._coupon:
+            discounts.append({"coupon": self._coupon})
+        if self._promotion_code:
+            discounts.append({"promotion_code": self._promotion_code})
+        return discounts
+
+    def _build_items_with_tax_rates(self, include_default_tax_rates: bool = False) -> list[dict[str, Any]]:
+        if cashier_manager().should_calculate_taxes():
+            return [dict(item) for item in self.items.values()]
+        price_tax_rates = self.owner.price_tax_rates() if hasattr(self.owner, "price_tax_rates") else {}
+        default_tax_rates = (
+            self.owner.tax_rates() if include_default_tax_rates and hasattr(self.owner, "tax_rates") else []
+        )
+        result: list[dict[str, Any]] = []
+        for item in self.items.values():
+            entry = dict(item)
+            price_id = str(entry.get("price", ""))
+            if "tax_rates" not in entry:
+                if price_id in price_tax_rates and price_tax_rates[price_id]:
+                    entry["tax_rates"] = list(price_tax_rates[price_id])
+                elif default_tax_rates:
+                    entry["tax_rates"] = list(default_tax_rates)
+            result.append(entry)
+        return result
 
     def _build_payload(
         self,
@@ -143,7 +204,7 @@ class SubscriptionBuilder:
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "customer": stripe_get(customer, "id"),
-            "items": list(self.items.values()),
+            "items": self._build_items_with_tax_rates(),
             "expand": ["latest_invoice.payment_intent"],
             "proration_behavior": self._proration_behavior,
         }
@@ -154,8 +215,15 @@ class SubscriptionBuilder:
             payload["billing_cycle_anchor"] = self._billing_cycle_anchor
         if self._metadata:
             payload["metadata"] = dict(self._metadata)
-        if cashier_manager().config.calculate_taxes:
+        discounts = self._build_discounts()
+        if discounts:
+            payload["discounts"] = discounts
+        if cashier_manager().should_calculate_taxes():
             payload["automatic_tax"] = {"enabled": True}
+        elif hasattr(self.owner, "tax_rates"):
+            tax_rates = self.owner.tax_rates()
+            if tax_rates:
+                payload["default_tax_rates"] = list(tax_rates)
         if subscription_options:
             payload.update(subscription_options)
         return payload

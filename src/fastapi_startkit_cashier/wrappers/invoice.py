@@ -4,6 +4,7 @@ from typing import Any
 from fastapi.responses import Response
 
 from .._internal import cashier_manager, from_timestamp, stripe_get
+from .tax import Tax
 
 
 class InvoiceLineItem:
@@ -101,6 +102,23 @@ class Invoice:
 
     def subtotal(self) -> str:
         return cashier_manager().format_amount(self.raw_subtotal(), self.currency)
+
+    def taxes(self) -> list[Tax]:
+        raw_taxes = stripe_get(self._invoice, "total_tax_amounts")
+        if raw_taxes is None:
+            raw_taxes = stripe_get(self._invoice, "total_taxes")
+        if not raw_taxes:
+            return []
+        return [Tax.from_stripe_tax_amount(item, self.currency) for item in raw_taxes]
+
+    def raw_tax(self) -> int:
+        explicit = stripe_get(self._invoice, "tax")
+        if explicit is not None:
+            return int(explicit)
+        return sum(tax.raw_amount() for tax in self.taxes())
+
+    def tax(self) -> str:
+        return cashier_manager().format_amount(self.raw_tax(), self.currency)
 
     def date(self) -> datetime | None:
         return from_timestamp(stripe_get(self._invoice, "created"))

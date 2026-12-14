@@ -49,7 +49,7 @@ line-length = 120
 select = ["E", "F", "I"]
 
 [tool.pyrefly]
-project-includes = ["src", "tests"]
+project-includes = ["src", "tests", "examples"]
 search-path = ["src", "."]
 python-version = "3.12"
 
