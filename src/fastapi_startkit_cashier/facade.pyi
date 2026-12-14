@@ -1,6 +1,7 @@
 from typing import Any
 
 from .config.protocol import CashierSettings
+from .invoices.renderer import InvoiceRenderer
 
 class Cashier:
     config: CashierSettings
@@ -25,6 +26,10 @@ class Cashier:
     def subscription_item_model() -> type[Any]: ...
     @staticmethod
     def foreign_key() -> str: ...
+    @staticmethod
+    def use_invoice_renderer(renderer: InvoiceRenderer | type[InvoiceRenderer]) -> None: ...
+    @staticmethod
+    def invoice_renderer() -> InvoiceRenderer: ...
     @staticmethod
     async def find_billable(stripe_id: str | None) -> Any | None: ...
     @staticmethod

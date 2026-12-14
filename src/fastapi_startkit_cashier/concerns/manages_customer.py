@@ -1,5 +1,7 @@
 from typing import TYPE_CHECKING, Any
 
+from fastapi.responses import RedirectResponse
+
 from .._internal import cashier_manager, persist_attributes, stripe_get
 from ..exceptions import CustomerAlreadyCreated, InvalidCustomer
 
@@ -105,6 +107,30 @@ class ManagesCustomer:
             },
         )
         return deleted
+
+    async def billing_portal_url(
+        self,
+        return_url: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> str:
+        self.assert_customer_exists()
+        params: dict[str, Any] = {"customer": self.stripe_id}
+        if return_url is not None:
+            params["return_url"] = return_url
+        if options:
+            params.update(options)
+        client = cashier_manager().stripe()
+        session = await client.v1.billing_portal.sessions.create_async(params=params)
+        return str(stripe_get(session, "url", ""))
+
+    async def redirect_to_billing_portal(
+        self,
+        return_url: str | None = None,
+        options: dict[str, Any] | None = None,
+        status_code: int = 303,
+    ) -> RedirectResponse:
+        url = await self.billing_portal_url(return_url=return_url, options=options)
+        return RedirectResponse(url=url, status_code=status_code)
 
 
 __all__ = ["ManagesCustomer"]

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .._internal import cashier_manager, from_timestamp, parse_datetime, stripe_get, to_timestamp, utc_now
+from ..wrappers.checkout import Checkout
 from ..wrappers.payment import Payment
 
 
@@ -107,6 +108,33 @@ class SubscriptionBuilder:
         subscription = await self._create_local_subscription(stripe_sub)
         self._handle_payment_failure(stripe_sub)
         return subscription
+
+    async def checkout(
+        self,
+        session_options: dict[str, Any] | None = None,
+        customer_options: dict[str, Any] | None = None,
+    ) -> Checkout:
+        subscription_data: dict[str, Any] = {
+            "metadata": {"type": self.type, **self._metadata},
+        }
+        trial_end = self._get_trial_end_for_payload()
+        if isinstance(trial_end, int):
+            subscription_data["trial_end"] = trial_end
+        options = dict(session_options or {})
+        extra_sub_data = options.pop("subscription_data", None)
+        if isinstance(extra_sub_data, dict):
+            merged_metadata = dict(subscription_data["metadata"])
+            if isinstance(extra_sub_data.get("metadata"), dict):
+                merged_metadata.update(extra_sub_data["metadata"])
+            subscription_data.update(extra_sub_data)
+            subscription_data["metadata"] = merged_metadata
+        data: dict[str, Any] = {
+            "mode": "subscription",
+            "line_items": list(self.items.values()),
+            "subscription_data": subscription_data,
+            **options,
+        }
+        return await Checkout.create(self.owner, data, customer_options)
 
     def _build_payload(
         self,
