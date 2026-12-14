@@ -1,0 +1,35 @@
+from pathlib import Path
+
+PACKAGE = Path(__file__).resolve().parent
+
+CONFIG_SOURCE = PACKAGE / "config" / "cashier.py"
+CONFIG_PATH = "config/cashier.py"
+
+CUSTOMER_MIGRATION_SOURCE = PACKAGE / "migrations" / "add_customer_columns.py"
+CUSTOMER_MIGRATION_PATH = "databases/migrations/2026_12_14_000001_add_customer_columns.py"
+
+SUBSCRIPTIONS_MIGRATION_SOURCE = PACKAGE / "migrations" / "create_subscriptions_table.py"
+SUBSCRIPTIONS_MIGRATION_PATH = "databases/migrations/2026_12_14_000002_create_subscriptions_table.py"
+
+SUBSCRIPTION_ITEMS_MIGRATION_SOURCE = PACKAGE / "migrations" / "create_subscription_items_table.py"
+SUBSCRIPTION_ITEMS_MIGRATION_PATH = "databases/migrations/2026_12_14_000003_create_subscription_items_table.py"
+
+PUBLISHABLE_STUBS = (
+    (CONFIG_SOURCE, CONFIG_PATH),
+    (CUSTOMER_MIGRATION_SOURCE, CUSTOMER_MIGRATION_PATH),
+    (SUBSCRIPTIONS_MIGRATION_SOURCE, SUBSCRIPTIONS_MIGRATION_PATH),
+    (SUBSCRIPTION_ITEMS_MIGRATION_SOURCE, SUBSCRIPTION_ITEMS_MIGRATION_PATH),
+)
+
+__all__ = [
+    "CONFIG_PATH",
+    "CONFIG_SOURCE",
+    "CUSTOMER_MIGRATION_PATH",
+    "CUSTOMER_MIGRATION_SOURCE",
+    "PACKAGE",
+    "PUBLISHABLE_STUBS",
+    "SUBSCRIPTION_ITEMS_MIGRATION_PATH",
+    "SUBSCRIPTION_ITEMS_MIGRATION_SOURCE",
+    "SUBSCRIPTIONS_MIGRATION_PATH",
+    "SUBSCRIPTIONS_MIGRATION_SOURCE",
+]
