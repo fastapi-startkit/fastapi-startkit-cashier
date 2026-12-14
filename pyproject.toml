@@ -27,9 +27,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/tmgbedu/fastapi-startkit-cashier"
-Repository = "https://github.com/tmgbedu/fastapi-startkit-cashier"
-Issues = "https://github.com/tmgbedu/fastapi-startkit-cashier/issues"
+Homepage = "https://github.com/fastapi-startkit/fastapi-startkit-cashier"
+Repository = "https://github.com/fastapi-startkit/fastapi-startkit-cashier"
+Issues = "https://github.com/fastapi-startkit/fastapi-startkit-cashier/issues"
 
 [dependency-groups]
 dev = [
