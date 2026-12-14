@@ -1,6 +1,6 @@
 [project]
 name = "fastapi-startkit-cashier"
-version = "0.1.0"
+version = "0.1.1"
 description = "Expressive, fluent Stripe subscription billing for fastapi-startkit applications."
 readme = "README.md"
 license = "MIT"
