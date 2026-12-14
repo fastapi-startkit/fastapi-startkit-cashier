@@ -11,6 +11,7 @@ class PerformsCheckout:
         items: str | Sequence[str | dict[str, Any]] | dict[str, int],
         session_options: dict[str, Any] | None = None,
         customer_options: dict[str, Any] | None = None,
+        collect_tax_ids: bool = False,
     ) -> Checkout:
         data: dict[str, Any] = {
             "mode": "payment",
@@ -18,7 +19,7 @@ class PerformsCheckout:
         }
         if session_options:
             data.update(session_options)
-        return await Checkout.create(self, data, customer_options)
+        return await Checkout.create(self, data, customer_options, collect_tax_ids=collect_tax_ids)
 
     async def checkout_charge(
         self,
@@ -27,6 +28,7 @@ class PerformsCheckout:
         quantity: int = 1,
         session_options: dict[str, Any] | None = None,
         customer_options: dict[str, Any] | None = None,
+        collect_tax_ids: bool = False,
     ) -> Checkout:
         line_items: list[dict[str, Any]] = [
             {
@@ -42,6 +44,7 @@ class PerformsCheckout:
             line_items,
             session_options=session_options,
             customer_options=customer_options,
+            collect_tax_ids=collect_tax_ids,
         )
 
 

@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any
 
+import stripe
 from fastapi_startkit.masoniteorm.models import Model
 
 from .._internal import (
@@ -12,7 +13,8 @@ from .._internal import (
     to_timestamp,
     utc_now,
 )
-from ..exceptions import SubscriptionUpdateFailure
+from ..exceptions import InvalidCoupon, SubscriptionUpdateFailure
+from ..wrappers.discount import Discount
 
 
 class Subscription(Model):
@@ -122,6 +124,123 @@ class Subscription(Model):
             if item.stripe_price == price:
                 return item
         raise ValueError(f'Subscription "{self.stripe_id}" does not have price "{price}".')
+
+    async def apply_coupon(self, coupon: str) -> "Subscription":
+        if self.incomplete():
+            raise SubscriptionUpdateFailure.incomplete_subscription(self)
+        client = cashier_manager().stripe()
+        try:
+            await client.v1.subscriptions.update_async(self.stripe_id, params={"discounts": [{"coupon": coupon}]})
+        except stripe.InvalidRequestError as exc:
+            raise InvalidCoupon.not_found(coupon) from exc
+        return self
+
+    async def apply_promotion_code(self, promotion_code: str) -> "Subscription":
+        if self.incomplete():
+            raise SubscriptionUpdateFailure.incomplete_subscription(self)
+        client = cashier_manager().stripe()
+        try:
+            await client.v1.subscriptions.update_async(
+                self.stripe_id,
+                params={"discounts": [{"promotion_code": promotion_code}]},
+            )
+        except stripe.InvalidRequestError as exc:
+            raise InvalidCoupon.invalid_code(promotion_code) from exc
+        return self
+
+    async def discounts(self) -> list[Discount]:
+        stripe_sub = await self.as_stripe_subscription(expand=["discounts", "discounts.promotion_code"])
+        raw_discounts = stripe_get(stripe_sub, "discounts")
+        if isinstance(raw_discounts, list) and raw_discounts:
+            return [Discount(item) for item in raw_discounts if item is not None and not isinstance(item, str)]
+        single = stripe_get(stripe_sub, "discount")
+        if single is not None and not isinstance(single, str):
+            return [Discount(single)]
+        return []
+
+    async def discount(self) -> Discount | None:
+        all_discounts = await self.discounts()
+        return all_discounts[0] if all_discounts else None
+
+    async def add_price(
+        self,
+        price: str,
+        quantity: int | None = 1,
+        options: dict[str, Any] | None = None,
+    ) -> "Subscription":
+        if self.incomplete():
+            raise SubscriptionUpdateFailure.incomplete_subscription(self)
+        if await self.has_price(price):
+            raise SubscriptionUpdateFailure.duplicate_price(self, price)
+        params: dict[str, Any] = {
+            "subscription": self.stripe_id,
+            "price": price,
+            "proration_behavior": self._proration_behavior,
+            **(options or {}),
+        }
+        if quantity is not None:
+            params["quantity"] = quantity
+        client = cashier_manager().stripe()
+        stripe_item = await client.v1.subscription_items.create_async(params=params)
+        price_obj = stripe_get(stripe_item, "price")
+        product_id = stripe_get(price_obj, "product", "") if price_obj is not None else ""
+        item_model = cashier_manager().subscription_item_model()
+        await item_model.create(
+            {
+                "subscription_id": self.id,
+                "stripe_id": stripe_get(stripe_item, "id"),
+                "stripe_product": product_id or "",
+                "stripe_price": price,
+                "quantity": stripe_get(stripe_item, "quantity", quantity),
+            }
+        )
+        items = await self.items()
+        if len(items) > 1:
+            await persist_attributes(self, {"stripe_price": None, "quantity": None})
+        elif len(items) == 1:
+            await persist_attributes(self, {"stripe_price": items[0].stripe_price, "quantity": items[0].quantity})
+        return self
+
+    async def add_price_and_invoice(
+        self,
+        price: str,
+        quantity: int | None = 1,
+        options: dict[str, Any] | None = None,
+    ) -> "Subscription":
+        self.always_invoice()
+        return await self.add_price(price, quantity=quantity, options=options)
+
+    async def add_metered_price(
+        self,
+        price: str,
+        options: dict[str, Any] | None = None,
+    ) -> "Subscription":
+        return await self.add_price(price, quantity=None, options=options)
+
+    async def remove_price(
+        self,
+        price: str,
+        options: dict[str, Any] | None = None,
+    ) -> "Subscription":
+        if self.incomplete():
+            raise SubscriptionUpdateFailure.incomplete_subscription(self)
+        if await self.has_single_price():
+            raise SubscriptionUpdateFailure.cannot_delete_last_price(self)
+        item = await self.find_item_or_fail(price)
+        params: dict[str, Any] = {
+            "proration_behavior": self._proration_behavior,
+            **(options or {}),
+        }
+        client = cashier_manager().stripe()
+        await client.v1.subscription_items.delete_async(item.stripe_id, params=params)
+        await item.delete()
+        remaining = await self.items()
+        if len(remaining) == 1:
+            await persist_attributes(
+                self,
+                {"stripe_price": remaining[0].stripe_price, "quantity": remaining[0].quantity},
+            )
+        return self
 
     async def update_quantity(self, quantity: int, price: str | None = None) -> "Subscription":
         if self.incomplete():

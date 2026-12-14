@@ -8,6 +8,7 @@ from .config import CashierConfig, CashierSettings
 from .exceptions import (
     CustomerAlreadyCreated,
     IncompletePayment,
+    InvalidCoupon,
     InvalidCustomer,
     InvalidInvoice,
     InvalidPaymentMethod,
@@ -84,6 +85,7 @@ class CashierProvider(Provider):
             [
                 CustomerAlreadyCreated,
                 IncompletePayment,
+                InvalidCoupon,
                 InvalidCustomer,
                 InvalidInvoice,
                 InvalidPaymentMethod,
@@ -93,6 +95,7 @@ class CashierProvider(Provider):
         manager.register_render(IncompletePayment, _render_incomplete_payment)
         manager.register_render(PaymentActionRequired, _render_incomplete_payment)
         manager.register_render(PaymentFailure, _render_incomplete_payment)
+        manager.register_render(InvalidCoupon, _render_bad_request)
         manager.register_render(InvalidCustomer, _render_bad_request)
         manager.register_render(InvalidInvoice, _render_bad_request)
         manager.register_render(InvalidPaymentMethod, _render_bad_request)

@@ -50,9 +50,84 @@ def sign_webhook_payload(
     return raw_bytes, f"t={ts},v1={signature}"
 
 
+class _FakeCustomerTaxIdsService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self._client = client
+
+    async def create_async(self, customer_id: str, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("customers.tax_ids.create", customer=customer_id, params=params)
+        data = dict(params or {})
+        tax_id_obj = StripeObject(
+            {
+                "id": self._client.next_id("txi"),
+                "object": "tax_id",
+                "customer": customer_id,
+                "type": data.get("type"),
+                "value": data.get("value"),
+                "verification": {"status": "verified"},
+            }
+        )
+        self._client.tax_ids_store.setdefault(customer_id, []).append(tax_id_obj)
+        return tax_id_obj
+
+    async def retrieve_async(self, customer_id: str, tax_id: str) -> StripeObject:
+        self._client.record("customers.tax_ids.retrieve", customer=customer_id, id=tax_id)
+        for item in self._client.tax_ids_store.get(customer_id, []):
+            if item["id"] == tax_id:
+                return item
+        raise stripe.InvalidRequestError(f"No such tax_id: {tax_id}", None)
+
+    async def list_async(self, customer_id: str, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("customers.tax_ids.list", customer=customer_id, params=params)
+        return StripeObject({"object": "list", "data": list(self._client.tax_ids_store.get(customer_id, []))})
+
+    async def delete_async(self, customer_id: str, tax_id: str) -> StripeObject:
+        self._client.record("customers.tax_ids.delete", customer=customer_id, id=tax_id)
+        items = self._client.tax_ids_store.get(customer_id, [])
+        self._client.tax_ids_store[customer_id] = [item for item in items if item["id"] != tax_id]
+        return StripeObject({"id": tax_id, "object": "tax_id", "deleted": True})
+
+
+class _FakeCustomerBalanceTransactionsService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self._client = client
+
+    async def create_async(self, customer_id: str, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("customers.balance_transactions.create", customer=customer_id, params=params)
+        data = dict(params or {})
+        customer = self._client.customers_store[customer_id]
+        amount = int(data.get("amount", 0))
+        ending_balance = int(customer.get("balance", 0)) + amount
+        customer["balance"] = ending_balance
+        tx = StripeObject(
+            {
+                "id": self._client.next_id("cbtxn"),
+                "object": "customer_balance_transaction",
+                "customer": customer_id,
+                "amount": amount,
+                "currency": data.get("currency", "usd"),
+                "description": data.get("description"),
+                "ending_balance": ending_balance,
+                "type": "adjustment",
+                "invoice": data.get("invoice"),
+                "created": int(time.time()),
+            }
+        )
+        self._client.balance_transactions_store.setdefault(customer_id, []).insert(0, tx)
+        return tx
+
+    async def list_async(self, customer_id: str, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("customers.balance_transactions.list", customer=customer_id, params=params)
+        limit = int((params or {}).get("limit", 10))
+        items = list(self._client.balance_transactions_store.get(customer_id, []))[:limit]
+        return StripeObject({"object": "list", "data": items})
+
+
 class _FakeCustomersService:
     def __init__(self, client: "FakeStripeClient") -> None:
         self._client = client
+        self.tax_ids = _FakeCustomerTaxIdsService(client)
+        self.balance_transactions = _FakeCustomerBalanceTransactionsService(client)
 
     async def create_async(self, params: dict[str, Any] | None = None) -> StripeObject:
         self._client.record("customers.create", params=params)
@@ -68,6 +143,10 @@ class _FakeCustomersService:
                 "address": data.get("address"),
                 "preferred_locales": data.get("preferred_locales", []),
                 "invoice_settings": {"default_payment_method": None},
+                "balance": int(data.get("balance", 0)),
+                "tax_exempt": data.get("tax_exempt", "none"),
+                "discount": None,
+                "discounts": [],
                 "deleted": False,
             }
         )
@@ -93,6 +172,14 @@ class _FakeCustomersService:
         for key, value in (params or {}).items():
             if key == "invoice_settings" and isinstance(value, dict):
                 customer["invoice_settings"].update(value)
+            elif key == "coupon":
+                discount = self._client._build_discount(coupon_id=value)
+                customer["discount"] = discount
+                customer["discounts"] = [discount]
+            elif key == "promotion_code":
+                discount = self._client._build_discount(promotion_code_id=value)
+                customer["discount"] = discount
+                customer["discounts"] = [discount]
             else:
                 customer[key] = _wrap(value)
         return customer
@@ -193,11 +280,20 @@ class _FakeSubscriptionsService:
                     "object": "subscription_item",
                     "subscription": sub_id,
                     "price": {"id": price_id, "product": product_id},
-                    "quantity": entry.get("quantity", 1),
+                    "quantity": entry.get("quantity"),
+                    "tax_rates": entry.get("tax_rates", []),
                 }
             )
             self._client.subscription_items_store[item_id] = item_obj
             raw_items.append(item_obj)
+        discounts_list: list[StripeObject] = []
+        for discount_entry in data.get("discounts") or []:
+            discounts_list.append(
+                self._client._build_discount(
+                    coupon_id=discount_entry.get("coupon"),
+                    promotion_code_id=discount_entry.get("promotion_code"),
+                )
+            )
         latest_invoice: dict[str, Any] = {"id": self._client.next_id("in"), "object": "invoice"}
         pi_status = self._client.next_payment_intent_status
         self._client.next_payment_intent_status = None
@@ -223,6 +319,10 @@ class _FakeSubscriptionsService:
                 "cancel_at": None,
                 "ended_at": None,
                 "metadata": data.get("metadata", {}),
+                "automatic_tax": data.get("automatic_tax"),
+                "default_tax_rates": data.get("default_tax_rates", []),
+                "discount": discounts_list[0] if discounts_list else None,
+                "discounts": discounts_list,
                 "items": {"object": "list", "data": raw_items},
                 "latest_invoice": latest_invoice,
             }
@@ -249,6 +349,16 @@ class _FakeSubscriptionsService:
             else:
                 sub["trial_end"] = data["trial_end"]
                 sub["status"] = "trialing"
+        if "discounts" in data:
+            discounts_list = [
+                self._client._build_discount(
+                    coupon_id=entry.get("coupon"),
+                    promotion_code_id=entry.get("promotion_code"),
+                )
+                for entry in (data.get("discounts") or [])
+            ]
+            sub["discounts"] = discounts_list
+            sub["discount"] = discounts_list[0] if discounts_list else None
         if "items" in data:
             current_items = {item["id"]: item for item in sub["items"]["data"]}
             updated_items: list[StripeObject] = []
@@ -291,9 +401,52 @@ class _FakeSubscriptionsService:
         return sub
 
 
+class _FakeUsageRecordsService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self._client = client
+
+    async def create_async(self, item_id: str, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("subscription_items.usage_records.create", id=item_id, params=params)
+        data = dict(params or {})
+        record = StripeObject(
+            {
+                "id": self._client.next_id("mbur"),
+                "object": "usage_record",
+                "subscription_item": item_id,
+                "quantity": int(data.get("quantity", 1)),
+                "timestamp": int(data.get("timestamp", int(time.time()))),
+                "action": data.get("action", "increment"),
+            }
+        )
+        self._client.usage_records_store.setdefault(item_id, []).append(record)
+        return record
+
+
 class _FakeSubscriptionItemsService:
     def __init__(self, client: "FakeStripeClient") -> None:
         self._client = client
+        self.usage_records = _FakeUsageRecordsService(client)
+
+    async def create_async(self, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("subscription_items.create", params=params)
+        data = dict(params or {})
+        item_id = self._client.next_id("si")
+        sub_id = str(data["subscription"])
+        price_id = str(data["price"])
+        product_id = self._client.price_products.get(price_id, f"prod_{price_id}")
+        item_obj = StripeObject(
+            {
+                "id": item_id,
+                "object": "subscription_item",
+                "subscription": sub_id,
+                "price": {"id": price_id, "product": product_id},
+                "quantity": data.get("quantity"),
+            }
+        )
+        self._client.subscription_items_store[item_id] = item_obj
+        if sub_id in self._client.subscriptions_store:
+            self._client.subscriptions_store[sub_id]["items"]["data"].append(item_obj)
+        return item_obj
 
     async def update_async(self, item_id: str, params: dict[str, Any] | None = None) -> StripeObject:
         self._client.record("subscription_items.update", id=item_id, params=params)
@@ -306,6 +459,16 @@ class _FakeSubscriptionItemsService:
             product_id = self._client.price_products.get(price_id, f"prod_{price_id}")
             item["price"] = StripeObject({"id": price_id, "product": product_id})
         return item
+
+    async def delete_async(self, item_id: str, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("subscription_items.delete", id=item_id, params=params)
+        item = self._client.subscription_items_store.pop(item_id, None)
+        if item is not None:
+            sub_id = item.get("subscription")
+            if sub_id in self._client.subscriptions_store:
+                items = self._client.subscriptions_store[sub_id]["items"]["data"]
+                self._client.subscriptions_store[sub_id]["items"]["data"] = [i for i in items if i["id"] != item_id]
+        return StripeObject({"id": item_id, "object": "subscription_item", "deleted": True})
 
 
 class _FakePaymentIntentsService:
@@ -447,6 +610,9 @@ class _FakeInvoicesService:
                 "currency": currency,
                 "subtotal": subtotal,
                 "total": subtotal,
+                "tax": data.get("tax"),
+                "automatic_tax": data.get("automatic_tax"),
+                "total_tax_amounts": data.get("total_tax_amounts", []),
                 "created": int(time.time()),
                 "hosted_invoice_url": f"https://invoice.stripe.com/i/{invoice_id}",
                 "invoice_pdf": f"https://pay.stripe.com/invoice/{invoice_id}/pdf",
@@ -542,6 +708,10 @@ class _FakeCheckoutSessionsService:
                 "line_items": data.get("line_items", []),
                 "subscription_data": data.get("subscription_data"),
                 "automatic_tax": data.get("automatic_tax"),
+                "discounts": data.get("discounts"),
+                "allow_promotion_codes": data.get("allow_promotion_codes"),
+                "tax_id_collection": data.get("tax_id_collection"),
+                "customer_update": data.get("customer_update"),
                 "success_url": data.get("success_url"),
                 "cancel_url": data.get("cancel_url"),
                 "url": f"https://checkout.stripe.com/c/pay/{session_id}",
@@ -620,6 +790,103 @@ class _FakeWebhookEndpointsService:
         return self.update(endpoint_id, params=params)
 
 
+class _FakeCouponsService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self._client = client
+
+    async def create_async(self, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("coupons.create", params=params)
+        data = dict(params or {})
+        coupon_id = str(data.get("id") or self._client.next_id("coupon"))
+        coupon = StripeObject(
+            {
+                "id": coupon_id,
+                "object": "coupon",
+                "name": data.get("name"),
+                "percent_off": data.get("percent_off"),
+                "amount_off": data.get("amount_off"),
+                "currency": data.get("currency"),
+                "duration": data.get("duration", "once"),
+                "duration_in_months": data.get("duration_in_months"),
+                "valid": data.get("valid", True),
+            }
+        )
+        self._client.coupons_store[coupon_id] = coupon
+        return coupon
+
+    async def retrieve_async(self, coupon_id: str) -> StripeObject:
+        self._client.record("coupons.retrieve", id=coupon_id)
+        if coupon_id not in self._client.coupons_store:
+            raise stripe.InvalidRequestError(f"No such coupon: {coupon_id}", None)
+        return self._client.coupons_store[coupon_id]
+
+
+class _FakePromotionCodesService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self._client = client
+
+    async def list_async(self, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("promotion_codes.list", params=params)
+        data = dict(params or {})
+        code = data.get("code")
+        active = data.get("active")
+        results = []
+        for promo in self._client.promotion_codes_store.values():
+            if code is not None and promo.get("code") != code:
+                continue
+            if active is not None and bool(promo.get("active")) != bool(active):
+                continue
+            results.append(promo)
+        return StripeObject({"object": "list", "data": results})
+
+    async def retrieve_async(self, promotion_code_id: str) -> StripeObject:
+        self._client.record("promotion_codes.retrieve", id=promotion_code_id)
+        if promotion_code_id not in self._client.promotion_codes_store:
+            raise stripe.InvalidRequestError(f"No such promotion_code: {promotion_code_id}", None)
+        return self._client.promotion_codes_store[promotion_code_id]
+
+
+class _FakeBillingMeterEventsService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self._client = client
+
+    async def create_async(self, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("billing.meter_events.create", params=params)
+        data = dict(params or {})
+        event = StripeObject(
+            {
+                "object": "billing.meter_event",
+                "identifier": data.get("identifier") or self._client.next_id("mevt"),
+                "event_name": data.get("event_name"),
+                "payload": data.get("payload", {}),
+                "timestamp": data.get("timestamp", int(time.time())),
+            }
+        )
+        self._client.meter_events_store.append(event)
+        return event
+
+
+class _FakeBillingMeterEventSummariesService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self._client = client
+
+    async def list_async(self, meter_id: str, params: dict[str, Any] | None = None) -> StripeObject:
+        self._client.record("billing.meters.event_summaries.list", meter_id=meter_id, params=params)
+        summaries = list(self._client.meter_event_summaries_store.get(meter_id, []))
+        return StripeObject({"object": "list", "data": summaries})
+
+
+class _FakeBillingMetersService:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self.event_summaries = _FakeBillingMeterEventSummariesService(client)
+
+
+class _FakeBillingNamespace:
+    def __init__(self, client: "FakeStripeClient") -> None:
+        self.meter_events = _FakeBillingMeterEventsService(client)
+        self.meters = _FakeBillingMetersService(client)
+
+
 class _FakeV1Namespace:
     def __init__(self, client: "FakeStripeClient") -> None:
         self.customers = _FakeCustomersService(client)
@@ -634,6 +901,9 @@ class _FakeV1Namespace:
         self.checkout = _FakeCheckoutNamespace(client)
         self.billing_portal = _FakeBillingPortalNamespace(client)
         self.webhook_endpoints = _FakeWebhookEndpointsService(client)
+        self.coupons = _FakeCouponsService(client)
+        self.promotion_codes = _FakePromotionCodesService(client)
+        self.billing = _FakeBillingNamespace(client)
 
 
 class FakeStripeClient:
@@ -652,6 +922,14 @@ class FakeStripeClient:
         self.checkout_sessions_store: dict[str, StripeObject] = {}
         self.billing_portal_sessions_store: dict[str, StripeObject] = {}
         self.webhook_endpoints_store: dict[str, StripeObject] = {}
+        self.coupons_store: dict[str, StripeObject] = {}
+        self.promotion_codes_store: dict[str, StripeObject] = {}
+        self.tax_ids_store: dict[str, list[StripeObject]] = {}
+        self.balance_transactions_store: dict[str, list[StripeObject]] = {}
+        self.meter_events_store: list[StripeObject] = []
+        self.meter_event_summaries_store: dict[str, list[StripeObject]] = {}
+        self.usage_records_store: dict[str, list[StripeObject]] = {}
+        self.invalid_coupons: set[str] = set()
         self.price_products: dict[str, str] = {}
         self.next_subscription_status: str | None = None
         self.next_payment_intent_status: str | None = None
@@ -703,6 +981,8 @@ class FakeStripeClient:
         hosted_invoice_url: str | None = "https://invoice.stripe.com/i/hosted",
         lines: list[dict[str, Any]] | None = None,
         created: int | None = None,
+        total_tax_amounts: list[dict[str, Any]] | None = None,
+        tax: int | None = None,
     ) -> StripeObject:
         invoice = StripeObject(
             {
@@ -718,10 +998,128 @@ class FakeStripeClient:
                 "hosted_invoice_url": hosted_invoice_url,
                 "invoice_pdf": invoice_pdf,
                 "lines": {"object": "list", "data": lines or []},
+                "total_tax_amounts": total_tax_amounts or [],
+                "tax": tax,
             }
         )
         self.invoices_store[invoice_id] = invoice
         return invoice
+
+    def seed_coupon(
+        self,
+        coupon_id: str,
+        *,
+        name: str | None = None,
+        percent_off: float | None = 20.0,
+        amount_off: int | None = None,
+        currency: str | None = None,
+        duration: str = "once",
+        duration_in_months: int | None = None,
+        valid: bool = True,
+    ) -> StripeObject:
+        coupon = StripeObject(
+            {
+                "id": coupon_id,
+                "object": "coupon",
+                "name": name or coupon_id,
+                "percent_off": percent_off if amount_off is None else None,
+                "amount_off": amount_off,
+                "currency": currency or ("usd" if amount_off is not None else None),
+                "duration": duration,
+                "duration_in_months": duration_in_months,
+                "valid": valid,
+            }
+        )
+        self.coupons_store[coupon_id] = coupon
+        return coupon
+
+    def seed_promotion_code(
+        self,
+        promo_id: str,
+        *,
+        code: str,
+        coupon_id: str = "SAVE20",
+        active: bool = True,
+    ) -> StripeObject:
+        if coupon_id not in self.coupons_store:
+            self.seed_coupon(coupon_id)
+        promo = StripeObject(
+            {
+                "id": promo_id,
+                "object": "promotion_code",
+                "code": code,
+                "active": active,
+                "coupon": dict(self.coupons_store[coupon_id]),
+            }
+        )
+        self.promotion_codes_store[promo_id] = promo
+        return promo
+
+    def seed_meter_event_summary(
+        self,
+        meter_id: str,
+        *,
+        aggregated_value: float,
+        start_time: int,
+        end_time: int,
+    ) -> StripeObject:
+        summary = StripeObject(
+            {
+                "id": self.next_id("mtrusg"),
+                "object": "billing.meter_event_summary",
+                "meter": meter_id,
+                "aggregated_value": aggregated_value,
+                "start_time": start_time,
+                "end_time": end_time,
+            }
+        )
+        self.meter_event_summaries_store.setdefault(meter_id, []).append(summary)
+        return summary
+
+    def _build_discount(
+        self,
+        *,
+        coupon_id: str | None = None,
+        promotion_code_id: str | None = None,
+    ) -> StripeObject:
+        if coupon_id is not None and coupon_id in self.invalid_coupons:
+            raise stripe.InvalidRequestError(f"No such coupon: {coupon_id}", None)
+        if promotion_code_id is not None and promotion_code_id in self.invalid_coupons:
+            raise stripe.InvalidRequestError(f"No such promotion_code: {promotion_code_id}", None)
+        promo_obj: StripeObject | None = None
+        if promotion_code_id is not None:
+            if promotion_code_id in self.promotion_codes_store:
+                promo_obj = StripeObject(dict(self.promotion_codes_store[promotion_code_id]))
+                coupon_obj = StripeObject(dict(promo_obj["coupon"]))
+            else:
+                coupon_obj = self.seed_coupon(f"coupon_for_{promotion_code_id}")
+                promo_obj = StripeObject(
+                    {
+                        "id": promotion_code_id,
+                        "object": "promotion_code",
+                        "code": promotion_code_id.upper(),
+                        "active": True,
+                        "coupon": dict(coupon_obj),
+                    }
+                )
+        elif coupon_id is not None:
+            coupon_obj = (
+                StripeObject(dict(self.coupons_store[coupon_id]))
+                if coupon_id in self.coupons_store
+                else self.seed_coupon(coupon_id)
+            )
+        else:
+            coupon_obj = self.seed_coupon("default_coupon")
+        return StripeObject(
+            {
+                "id": self.next_id("di"),
+                "object": "discount",
+                "coupon": coupon_obj,
+                "promotion_code": promo_obj,
+                "start": int(time.time()),
+                "end": None,
+            }
+        )
 
 
 __all__ = [
